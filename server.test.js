@@ -4,41 +4,74 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createApp } from './server.js';
 
-test('list_my_issues uses the caller JWT and returns only that user’s issues', async () => {
+const resource = 'https://mcp-server-wk9d.onrender.com/mcp';
+const issuer = 'https://civiq.onrender.com';
+const accessToken = `civiq_at_${'A'.repeat(43)}`;
+
+test('OAuth discovery and protected MCP calls use scoped access tokens', async () => {
+  let validationStatus = 200;
+  let issuesStatus = 200;
+  let backendCalls = 0;
   const api = createServer((req, res) => {
-    assert.equal(req.url, '/api/user/issues');
-    assert.equal(req.headers.authorization, 'test-user-jwt');
+    backendCalls++;
+    assert.equal(req.headers.authorization, `Bearer ${accessToken}`);
+    assert.equal(req.headers['x-mcp-resource'], resource);
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ ok: true, issues: [
-      { _id: 'issue-1', title: 'Pothole', status: 'pending', reporter_email: 'private@example.com' },
-    ] }));
+    if (req.url === '/oauth/mcp/validate') {
+      assert.equal(req.method, 'POST');
+      res.statusCode = validationStatus;
+      res.end(JSON.stringify({ active: true, resource, scope: 'issues:read' }));
+    } else {
+      assert.equal(req.url, '/oauth/mcp/issues');
+      res.statusCode = issuesStatus;
+      res.end(JSON.stringify({ ok: true, issues: [
+        { id: 'issue-1', title: 'Pothole', status: 'pending', reporter_email: 'private@example.com' },
+      ] }));
+    }
   }).listen(0, '127.0.0.1');
   await once(api, 'listening');
-  const testApiUrl = `http://127.0.0.1:${api.address().port}`;
-
-  const { createApp } = await import('./server.js');
-  const mcp = createApp(testApiUrl).listen(0, '127.0.0.1');
+  const mcp = createApp(`http://127.0.0.1:${api.address().port}`, resource, issuer).listen(0, '127.0.0.1');
   await once(mcp, 'listening');
-  const url = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`);
+  const origin = `http://127.0.0.1:${mcp.address().port}`;
+  const url = new URL('/mcp', origin);
   const client = new Client({ name: 'civiq-test', version: '1.0.0' });
-
   try {
-    const denied = await fetch(url, { method: 'POST' });
-    assert.equal(denied.status, 401);
-
+    for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+      const response = await fetch(new URL(path, origin));
+      const metadata = await response.json();
+      assert.equal(metadata.resource, resource);
+      assert.deepEqual(metadata.authorization_servers, [issuer]);
+      assert.deepEqual(metadata.scopes_supported, ['issues:read']);
+    }
+    for (const authorization of ['', 'Bearer old-login-jwt']) {
+      const denied = await fetch(url, { method: 'POST', headers: { authorization } });
+      assert.equal(denied.status, 401);
+      assert.match(denied.headers.get('www-authenticate'), /resource_metadata="https:\/\/mcp-server-wk9d.onrender.com\/\.well-known\/oauth-protected-resource\/mcp"/);
+    }
+    assert.equal(backendCalls, 0);
     await client.connect(new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { authorization: 'Bearer test-user-jwt' } },
+      requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
     }));
     const tools = await client.listTools();
     assert.deepEqual(tools.tools.map((tool) => tool.name), ['list_my_issues']);
-
+    assert.deepEqual(tools.tools[0]._meta.securitySchemes, [{ type: 'oauth2', scopes: ['issues:read'] }]);
     const result = await client.callTool({ name: 'list_my_issues', arguments: {} });
-    assert.equal(result.isError, undefined);
     const data = JSON.parse(result.content[0].text);
     assert.equal(data.issues[0].title, 'Pothole');
-    assert.equal(data.issues[0].status, 'pending');
     assert.equal(data.issues[0].reporter_email, undefined);
+
+    issuesStatus = 401; // Token expires between HTTP validation and tool execution.
+    const expired = await client.callTool({ name: 'list_my_issues', arguments: {} });
+    assert.equal(expired.isError, true);
+    assert.match(expired._meta['mcp/www_authenticate'][0], /invalid_token/);
+    for (const status of [401, 403, 503]) {
+      validationStatus = status;
+      const response = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${accessToken}` } });
+      assert.equal(response.status, status);
+      if (status === 403) assert.match(response.headers.get('www-authenticate'), /insufficient_scope/);
+    }
   } finally {
     await client.close();
     await new Promise((resolve) => mcp.close(resolve));

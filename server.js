@@ -3,9 +3,10 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createMcpExpressApp } from '@modelcontextprotocol/sdk/server/express.js';
 import { pathToFileURL } from 'node:url';
 
-const apiUrl = process.env.CIVIQ_API_URL || 'https://civiq.onrender.com';
-const host = process.env.MCP_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
-const port = Number(process.env.PORT || process.env.MCP_PORT || 8787);
+// Use the deployed Node backend. For a local backend, change this to http://localhost:8000.
+const apiUrl = 'https://civiq.onrender.com';
+const host = process.env.PORT ? '0.0.0.0' : '127.0.0.1';
+const port = Number(process.env.PORT || 8787);
 
 // CIVIQ validates the caller's JWT and restricts the query to that user's issues.
 export async function fetchMyIssues(userJwt, baseUrl = apiUrl) {
@@ -40,7 +41,7 @@ export async function fetchMyIssues(userJwt, baseUrl = apiUrl) {
   }));
 }
 
-function createServer(userJwt) {
+function createServer(userJwt, baseUrl) {
   const server = new McpServer({ name: 'civiq', version: '0.1.0' });
 
   server.registerTool('list_my_issues', {
@@ -49,7 +50,7 @@ function createServer(userJwt) {
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, async () => {
     try {
-      const issues = await fetchMyIssues(userJwt);
+      const issues = await fetchMyIssues(userJwt, baseUrl);
       return {
         content: [{ type: 'text', text: JSON.stringify({ issues }) }],
       };
@@ -64,7 +65,7 @@ function createServer(userJwt) {
   return server;
 }
 
-export function createApp() {
+export function createApp(baseUrl = apiUrl) {
   const app = createMcpExpressApp({ host });
 
   app.get('/health', (_req, res) => res.json({ ok: true, service: 'civiq-mcp' }));
@@ -77,7 +78,7 @@ export function createApp() {
       return res.status(401).json({ error: 'A CIVIQ user JWT is required in the Authorization: Bearer header.' });
     }
 
-    const server = createServer(match[1]);
+    const server = createServer(match[1], baseUrl);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -108,11 +109,11 @@ export function createApp() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('PORT or MCP_PORT must be an integer from 1 to 65535.');
+    throw new Error('PORT must be an integer from 1 to 65535.');
   }
   const backendUrl = new URL(apiUrl);
   if (!['http:', 'https:'].includes(backendUrl.protocol) || backendUrl.username || backendUrl.password) {
-    throw new Error('CIVIQ_API_URL must be an HTTP or HTTPS URL without credentials.');
+    throw new Error('The backend URL must be an HTTP or HTTPS URL without credentials.');
   }
   const listener = createApp().listen(port, host, () => {
     console.log(`CIVIQ MCP listening on http://${host}:${port}/mcp`);

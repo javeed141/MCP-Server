@@ -15,10 +15,10 @@ test('list_my_issues uses the caller JWT and returns only that user’s issues',
     ] }));
   }).listen(0, '127.0.0.1');
   await once(api, 'listening');
-  process.env.CIVIQ_API_URL = `http://127.0.0.1:${api.address().port}`;
+  const testApiUrl = `http://127.0.0.1:${api.address().port}`;
 
   const { createApp } = await import('./server.js');
-  const mcp = createApp().listen(0, '127.0.0.1');
+  const mcp = createApp(testApiUrl).listen(0, '127.0.0.1');
   await once(mcp, 'listening');
   const url = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`);
   const client = new Client({ name: 'civiq-test', version: '1.0.0' });

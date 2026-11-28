@@ -1,29 +1,82 @@
-# CIVIQ MCP: list_my_issues
+# CIVIQ MCP server
 
-This small MCP server reads the signed-in citizen's reports through the existing CIVIQ `GET /api/user/issues` API. It does not access MongoDB directly.
+Provides one read-only tool: `list_my_issues`. It calls the CIVIQ API and returns the caller's issues. Authentication is validated by the existing CIVIQ backend.
 
 ## Run locally
 
-The MCP server uses the deployed CIVIQ API at `https://civiq.onrender.com` by default. Run:
-
 ```bash
-cd mcp-server
-npm install
+npm ci
 npm run dev
 ```
 
-The local MCP endpoint is `http://127.0.0.1:8787/mcp`. Set `CIVIQ_API_URL=http://127.0.0.1:8000` if you want to use a local CIVIQ backend.
+Endpoint: `http://127.0.0.1:8787/mcp`. Run these commands from the `mcp-server` directory.
 
-For deployment, set the service root directory to `mcp-server`, build with `npm ci`, and start with `npm start`. The server uses the host's `PORT` variable and listens on `0.0.0.0` when `PORT` is set. You can override the bind address with `MCP_HOST`. Set `CIVIQ_API_URL` if it differs from the default. `GET /health` is a public health check; `/mcp` is the MCP endpoint.
+## Deploy
 
-For a local MCP client that supports HTTP headers, configure the endpoint with `Authorization: Bearer <your CIVIQ user JWT>`. The server removes `Bearer ` before calling the current CIVIQ API because that API expects the raw JWT. The `list_my_issues` tool has no arguments; the user is identified solely by the header.
+| Setting | Value |
+| --- | --- |
+| Root directory | `mcp-server` relative to the CiviQ repository |
+| Node version | 22 or newer |
+| Build command | `npm ci` |
+| Start command | `npm start` |
+| Health check | `/health` |
+| URL environment variables | None required |
 
-Do not put a JWT in a chat prompt or tool argument. This prototype has no OAuth discovery or account-linking flow, so deploying it alone does **not** make private CIVIQ tools usable in the ChatGPT app. A ChatGPT custom MCP connection for private user data needs an OAuth authorization server and protected-resource metadata. After that flow, ChatGPT sends the issued access token in the HTTP Authorization header; the MCP server verifies it and resolves the CIVIQ user before calling the backend.
+The backend URL is hardcoded to `https://civiq.onrender.com` in `server.js`. Render supplies `PORT` automatically; the server uses it and binds to `0.0.0.0`. Locally it listens at `127.0.0.1:8787`. No `.env` file is needed. Each user's JWT comes from the request header.
 
-## Connecting AI clients
+The citizen frontend is `https://civiqconnectbypj.vercel.app/`, the admin frontend is `https://civiq-admin.vercel.app/`, and the Python chatbot is `https://chatbot-krmn.onrender.com/`. This tool only calls the Node backend; these other services are not required to list issues. To use a local Node backend, change `apiUrl` in `server.js` to `http://localhost:8000`.
 
-- **ChatGPT app:** Implement OAuth account linking first. Then open ChatGPT Plugins, add a custom MCP server, enter `https://YOUR-MCP-HOST/mcp`, choose OAuth, and install the plugin. A normal CIVIQ JWT pasted into a chat message cannot authenticate the connection.
-- **Gemini CLI or another client that supports custom HTTP headers:** For a single-user local test, configure `https://YOUR-MCP-HOST/mcp` as a Streamable HTTP MCP server and send `Authorization: Bearer YOUR_CIVIQ_USER_JWT`. For example, Gemini CLI supports `httpUrl` plus `headers` in its `mcpServers` settings. Keep this token in private configuration, never in a repository. Each user needs their own token.
-- **Your own OpenAI API application:** Its remote MCP tool can set `server_url` to the deployed `/mcp` URL and pass the user's token in the tool's `authorization` field on each request. The application, not the model prompt, supplies the token.
+After deployment, `GET https://YOUR-MCP-HOST/health` returns `{ "ok": true, "service": "civiq-mcp" }`. The MCP endpoint is `POST https://YOUR-MCP-HOST/mcp`; opening it in a browser returns 405 because browsers use GET.
 
-The MCP tool itself has no token argument. The AI client sends a credential in the HTTP header, and this server forwards the current CIVIQ JWT to the existing backend. The current CIVIQ JWT is a prototype credential; it has no expiry, audience, scopes, or OAuth linking flow.
+## Authentication and clients
+
+Send each user's CIVIQ JWT through the client's private HTTP header configuration:
+
+```text
+Authorization: Bearer <CIVIQ_USER_JWT>
+```
+
+The tool has no arguments. The server forwards that request's token to CIVIQ, which validates it and fetches the user's issues. It returns selected issue fields and omits reporter email fields. Never put a token in the chat prompt or commit it to a repository.
+
+This version works with clients that support custom HTTP headers, such as Postman and Gemini CLI. **ChatGPT account linking is not implemented.** ChatGPT still needs an OAuth sign-in and consent flow, discovery metadata, access token issuance, and MCP token verification. Deploying this service alone does not complete that connection.
+
+## Postman
+
+POST to `/mcp` with these headers. Disable duplicate Accept and Content-Type rows.
+
+```text
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Protocol-Version: 2025-11-25
+Authorization: Bearer <CIVIQ_USER_JWT>
+```
+
+First send this raw JSON body:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "protocolVersion": "2025-11-25",
+    "capabilities": {},
+    "clientInfo": { "name": "postman", "version": "1.0.0" }
+  }
+}
+```
+
+Then send this body to the same URL with the same headers:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": { "name": "list_my_issues", "arguments": {} }
+}
+```
+
+## Verify
+
+Run `npm test`. The integration test uses a mock CIVIQ API to check the MCP connection, token forwarding, and returned fields.

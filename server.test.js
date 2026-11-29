@@ -27,7 +27,8 @@ test('OAuth discovery and protected MCP calls use scoped access tokens', async (
       assert.equal(req.url, '/oauth/mcp/issues');
       res.statusCode = issuesStatus;
       res.end(JSON.stringify({ ok: true, issues: [
-        { id: 'issue-1', title: 'Pothole', status: 'pending', reporter_email: 'private@example.com' },
+        { id: 'issue-1', title: 'Pothole', status: 'pending', photo: 'https://res.cloudinary.com/civiq/image/upload/issue.jpg', reporter_email: 'private@example.com' },
+        { id: 'issue-2', title: 'Streetlight', status: 'pending' },
       ] }));
     }
   }).listen(0, '127.0.0.1');
@@ -61,6 +62,8 @@ test('OAuth discovery and protected MCP calls use scoped access tokens', async (
     const data = JSON.parse(result.content[0].text);
     assert.equal(data.issues[0].title, 'Pothole');
     assert.equal(data.issues[0].reporter_email, undefined);
+    assert.equal(data.issues[0].photo, 'https://res.cloudinary.com/civiq/image/upload/issue.jpg');
+    assert.equal(data.issues[1].photo, null);
 
     issuesStatus = 401; // Token expires between HTTP validation and tool execution.
     const expired = await client.callTool({ name: 'list_my_issues', arguments: {} });

@@ -2,6 +2,26 @@
 
 Provides one read-only tool: `list_my_issues`. It calls the CIVIQ API and returns the caller's issues. Authentication is validated by the existing CIVIQ backend.
 
+## Where the code lives
+
+```text
+mcp-server/
+├── config.js              Public URLs, port, scopes and server settings
+├── server.js              Starts and stops the HTTP listener
+├── app.js                 Health, discovery and MCP routes
+├── auth.js                OAuth metadata, challenges and request authentication
+├── backend.js             Calls CIVIQ and selects the issue fields
+├── tools/
+│   └── listMyIssues.js     Registers and runs the list_my_issues tool
+└── server.test.js          Integration test with a mock backend
+```
+
+Read the code in this order: `server.js` → `app.js` → `auth.js` → `tools/listMyIssues.js` → `backend.js`. Each function has a comment explaining its job.
+
+When ChatGPT calls `/mcp`, `auth.js` first asks the backend to validate the access token. The SDK then runs the selected tool. `listMyIssues.js` asks `backend.js` for the citizen's issues and returns them as MCP text content. Photo URLs are included in `photo`; missing photos are `null`. Health and discovery endpoints do not require a token.
+
+To add another tool, create a module under `tools/` and register it inside `createMcpServer` in `app.js`. Put any new CIVIQ API calls in `backend.js`. Keep URLs and shared settings in `config.js`.
+
 ## Run locally
 
 ```bash
@@ -15,7 +35,7 @@ Endpoint: `http://127.0.0.1:8787/mcp`. Run these commands from the `mcp-server` 
 
 | Setting | Value |
 | --- | --- |
-| Root directory | `mcp-server` relative to the CiviQ repository |
+| Root directory | Leave blank for the separate MCP repository; use `mcp-server` only when deploying from the parent CiviQ repository |
 | Node version | 22 or newer |
 | Build command | `npm ci` |
 | Start command | `npm start` |

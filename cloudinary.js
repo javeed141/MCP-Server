@@ -1,30 +1,37 @@
-import { v2 as cloudinary } from 'cloudinary';
-
-// Configure once using environment variables.
-// Add these to your Render environment:
-//   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key:    process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+// Unsigned upload — same approach as the React frontend.
+// No API key or secret needed, just cloud_name + upload_preset.
+const CLOUD_NAME   = 'djt3vedth';
+const UPLOAD_PRESET = 'Javeed';
+const UPLOAD_URL   = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`;
 
 /**
- * Upload a base64-encoded image string to Cloudinary.
+ * Upload a base64-encoded image to Cloudinary using unsigned upload.
  * Returns the secure HTTPS URL of the uploaded image.
  *
- * @param {string} base64Image - Raw base64 string (no "data:..." prefix needed)
+ * @param {string} base64Image - Raw base64 string or data URI
  * @returns {Promise<string>} Cloudinary secure URL
  */
 export async function uploadImageToCloudinary(base64Image) {
-  // Cloudinary accepts a data URI directly.
+  // Ensure it is a proper data URI
   const dataUri = base64Image.startsWith('data:')
     ? base64Image
     : `data:image/jpeg;base64,${base64Image}`;
 
-  const result = await cloudinary.uploader.upload(dataUri, {
-    folder: 'civiq-issues',
-  });
+  const body = new FormData();
+  body.append('file', dataUri);
+  body.append('upload_preset', UPLOAD_PRESET);
 
-  return result.secure_url;
+  const res = await fetch(UPLOAD_URL, { method: 'POST', body });
+
+  if (!res.ok) {
+    throw new Error(`Cloudinary upload failed: ${res.status}`);
+  }
+
+  const data = await res.json();
+
+  if (!data.secure_url) {
+    throw new Error('Cloudinary did not return a URL.');
+  }
+
+  return data.secure_url;
 }

@@ -6,10 +6,22 @@ import { createAuthChallenge } from '../auth.js';
 // Run the full flow: upload photo → submit issue to CIVIQ backend.
 async function reportIssue(input, accessToken, baseUrl, resourceUrl) {
   try {
-    // Step 1: If the user attached a photo, upload it to Cloudinary first.
+    // Step 1: Upload photo to Cloudinary if provided.
+    // If Cloudinary env vars are missing or upload fails, continue without photo.
     let photoUrl = null;
     if (input.photo_base64) {
-      photoUrl = await uploadImageToCloudinary(input.photo_base64);
+      // Reject file paths like /mnt/... that ChatGPT sometimes sends by mistake.
+      const looksLikePath = input.photo_base64.startsWith('/') || input.photo_base64.startsWith('http');
+      if (looksLikePath) {
+        console.error('photo_base64 looks like a file path, not base64 — skipping upload.');
+      } else {
+        try {
+          photoUrl = await uploadImageToCloudinary(input.photo_base64);
+        } catch (uploadError) {
+          console.error('Cloudinary upload failed:', uploadError.message);
+          // Issue is still submitted — just without a photo.
+        }
+      }
     }
 
     // Step 2: Send the issue data (with the Cloudinary URL) to the CIVIQ backend.
@@ -56,11 +68,11 @@ export function registerReportIssueTool(server, accessToken, baseUrl, resourceUr
   server.registerTool('report_issue', {
     description:
       'Report a new civic issue to CIVIQ on behalf of the citizen. ' +
-      'If the user shares a photo, analyze it using your vision to determine the issue title, ' +
-      'category (Roads, Water, Electricity, Garbage, Drainage, or Other), and description — ' +
-      'then pass the photo as a base64 string in photo_base64. ' +
-      'Ask the user only for the address if they have not provided it. ' +
-      'Do not ask for fields you can already determine from the image.',
+      'If the user shares a photo, use your vision to determine the title, ' +
+      'category (Roads, Water, Electricity, Garbage, Drainage, or Other), and description from the image. ' +
+      'IMPORTANT: encode the image as a Base64 string and pass it in photo_base64. ' +
+      'Do NOT pass a file path, URL, or /mnt/... path — only raw Base64 bytes are accepted. ' +
+      'Ask the user only for the address if they have not already provided it.',
 
     inputSchema: {
       title:        z.string().describe('Short title of the issue, e.g. "Broken streetlight on MG Road"'),

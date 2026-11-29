@@ -31,8 +31,9 @@ function createMcpRequestHandler(baseUrl, resourceUrl) {
     try {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
-    } catch {
-      console.error('MCP request failed.');
+    } catch (error) {
+      // Log the real error so it shows up in Render logs for debugging.
+      console.error('MCP request failed:', error?.message ?? error);
       if (!res.headersSent) res.status(500).json({ error: 'MCP request failed.' });
     } finally {
       await transport.close();

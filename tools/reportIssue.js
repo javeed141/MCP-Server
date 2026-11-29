@@ -1,39 +1,34 @@
 import { z } from 'zod';
-import { uploadImageToCloudinary } from '../cloudinary.js';
+import { uploadImageFromUrl } from '../cloudinary.js';
 import { submitIssue } from '../backend.js';
 import { createAuthChallenge } from '../auth.js';
 
-// Run the full flow: upload photo → submit issue to CIVIQ backend.
+// Run the full flow: download from OpenAI file URL → upload to Cloudinary → submit issue.
 async function reportIssue(input, accessToken, baseUrl, resourceUrl) {
   try {
-    // Step 1: Upload photo to Cloudinary if provided.
-    // If Cloudinary env vars are missing or upload fails, continue without photo.
     let photoUrl = null;
-    if (input.photo_base64) {
-      // Reject file paths like /mnt/... that ChatGPT sometimes sends by mistake.
-      const looksLikePath = input.photo_base64.startsWith('/') || input.photo_base64.startsWith('http');
-      if (looksLikePath) {
-        console.error('photo_base64 looks like a file path, not base64 — skipping upload.');
-      } else {
-        try {
-          photoUrl = await uploadImageToCloudinary(input.photo_base64);
-        } catch (uploadError) {
-          console.error('Cloudinary upload failed:', uploadError.message);
-          // Issue is still submitted — just without a photo.
-        }
+    if (input.photo?.download_url) {
+      try {
+        photoUrl = await uploadImageFromUrl(
+          input.photo.download_url,
+          input.photo.file_name,
+          input.photo.mime_type,
+        );
+      } catch (uploadError) {
+        console.error('Photo upload failed:', uploadError.message);
+        // Issue is still submitted — just without a photo.
       }
     }
 
-    // Step 2: Send the issue data (with the Cloudinary URL) to the CIVIQ backend.
     const issue = await submitIssue(
       {
-        title:       input.title,
-        category:    input.category,
-        description: input.description,
-        address:     input.address,
-        latitude:    input.latitude  ?? '',
-        longitude:   input.longitude ?? '',
-        photo:       photoUrl,          // Cloudinary URL or null
+        title:        input.title,
+        category:     input.category,
+        description:  input.description,
+        address:      input.address,
+        latitude:     input.latitude  ?? '',
+        longitude:    input.longitude ?? '',
+        photo:        photoUrl,
         is_anonymous: input.is_anonymous ?? false,
       },
       accessToken,
@@ -44,7 +39,12 @@ async function reportIssue(input, accessToken, baseUrl, resourceUrl) {
     return {
       content: [{
         type: 'text',
-        text: JSON.stringify({ ok: true, issue }),
+        text: JSON.stringify({
+          ok: true,
+          issue,
+          photoUploaded: Boolean(photoUrl),
+          photoUrl,
+        }),
       }],
     };
   } catch (error) {
@@ -53,7 +53,6 @@ async function reportIssue(input, accessToken, baseUrl, resourceUrl) {
       content: [{ type: 'text', text: error.message }],
     };
 
-    // Let the client know it needs to re-authenticate if the token expired.
     if ([401, 403].includes(error.status)) {
       result._meta = {
         'mcp/www_authenticate': [createAuthChallenge(resourceUrl, error.status)],
@@ -69,21 +68,23 @@ export function registerReportIssueTool(server, accessToken, baseUrl, resourceUr
     description:
       'Report a new civic issue to CIVIQ on behalf of the citizen. ' +
       'If the user shares a photo, use your vision to determine the title, ' +
-      'category (Roads, Water, Electricity, Garbage, Drainage, or Other), and description from the image. ' +
-      'IMPORTANT: encode the image as a Base64 string and pass it in photo_base64. ' +
-      'Do NOT pass a file path, URL, or /mnt/... path — only raw Base64 bytes are accepted. ' +
-      'Ask the user only for the address if they have not already provided it.',
+      'category (Roads, Water, Electricity, Garbage, Drainage, or Other), and description from the image, ' +
+      'and pass the uploaded image in the photo field. ' +
+      'Ask the user only for the address/location if they have not already provided it.',
 
     inputSchema: {
-      title:        z.string().describe('Short title of the issue, e.g. "Broken streetlight on MG Road"'),
-      category:     z.string().describe('Category: Roads, Water, Electricity, Garbage, Drainage, or Other'),
-      description:  z.string().describe('Detailed description of the problem'),
-      address:      z.string().describe('Street address or landmark where the issue is located'),
-      latitude:     z.string().optional().describe('GPS latitude (optional)'),
-      longitude:    z.string().optional().describe('GPS longitude (optional)'),
-      photo_base64: z.string().optional().describe(
-        'Base64-encoded image of the issue. If the user uploads a photo in the chat, include it here.'
-      ),
+      title:       z.string().describe('Short title of the issue, e.g. "Broken streetlight on MG Road"'),
+      category:    z.string().describe('Category: Roads, Water, Electricity, Garbage, Drainage, or Other'),
+      description: z.string().describe('Detailed description of the problem'),
+      address:     z.string().describe('Street address, area, or landmark where the issue is located'),
+      latitude:    z.string().optional().describe('GPS latitude (optional)'),
+      longitude:   z.string().optional().describe('GPS longitude (optional)'),
+      photo: z.object({
+        download_url: z.string(),
+        file_id:      z.string(),
+        mime_type:    z.string().optional(),
+        file_name:    z.string().optional(),
+      }).optional().describe('Photo uploaded by the user in chat.'),
       is_anonymous: z.boolean().optional().describe('Set true to hide the reporter name. Defaults to false.'),
     },
 
@@ -95,6 +96,7 @@ export function registerReportIssueTool(server, accessToken, baseUrl, resourceUr
 
     _meta: {
       securitySchemes: [{ type: 'oauth2', scopes: ['issues:write'] }],
+      'openai/fileParams': ['photo'],
     },
   }, (input) => reportIssue(input, accessToken, baseUrl, resourceUrl));
 }

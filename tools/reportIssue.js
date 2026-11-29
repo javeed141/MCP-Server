@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { uploadImageToCloudinary } from '../cloudinary.js';
 import { submitIssue } from '../backend.js';
 import { createAuthChallenge } from '../auth.js';
-import { config } from '../config.js';
 
 // Run the full flow: upload photo → submit issue to CIVIQ backend.
 async function reportIssue(input, accessToken, baseUrl, resourceUrl) {
@@ -56,9 +55,12 @@ async function reportIssue(input, accessToken, baseUrl, resourceUrl) {
 export function registerReportIssueTool(server, accessToken, baseUrl, resourceUrl) {
   server.registerTool('report_issue', {
     description:
-      'Report a new civic issue (pothole, broken light, garbage, etc.) to CIVIQ. ' +
-      'If the user shares a photo in the chat, pass it as a base64 string in photo_base64. ' +
-      'The photo will be uploaded to Cloudinary and attached to the report automatically.',
+      'Report a new civic issue to CIVIQ on behalf of the citizen. ' +
+      'If the user shares a photo, analyze it using your vision to determine the issue title, ' +
+      'category (Roads, Water, Electricity, Garbage, Drainage, or Other), and description — ' +
+      'then pass the photo as a base64 string in photo_base64. ' +
+      'Ask the user only for the address if they have not provided it. ' +
+      'Do not ask for fields you can already determine from the image.',
 
     inputSchema: {
       title:        z.string().describe('Short title of the issue, e.g. "Broken streetlight on MG Road"'),
@@ -80,7 +82,7 @@ export function registerReportIssueTool(server, accessToken, baseUrl, resourceUr
     },
 
     _meta: {
-      securitySchemes: [{ type: 'oauth2', scopes: config.scopes }],
+      securitySchemes: [{ type: 'oauth2', scopes: ['issues:write'] }],
     },
   }, (input) => reportIssue(input, accessToken, baseUrl, resourceUrl));
 }

@@ -13,6 +13,7 @@ const accessToken = `civiq_at_${'A'.repeat(43)}`;
 test('OAuth discovery and protected MCP calls use scoped access tokens', async () => {
   let validationStatus = 200;
   let issuesStatus = 200;
+  let grantedScope = 'issues:read';
   let backendCalls = 0;
   const api = createServer((req, res) => {
     backendCalls++;
@@ -22,7 +23,7 @@ test('OAuth discovery and protected MCP calls use scoped access tokens', async (
     if (req.url === '/oauth/mcp/validate') {
       assert.equal(req.method, 'POST');
       res.statusCode = validationStatus;
-      res.end(JSON.stringify({ active: true, resource, scope: 'issues:read' }));
+      res.end(JSON.stringify({ active: true, resource, scope: grantedScope }));
     } else {
       assert.equal(req.url, '/oauth/mcp/issues');
       res.statusCode = issuesStatus;
@@ -44,7 +45,7 @@ test('OAuth discovery and protected MCP calls use scoped access tokens', async (
       const metadata = await response.json();
       assert.equal(metadata.resource, resource);
       assert.deepEqual(metadata.authorization_servers, [issuer]);
-      assert.deepEqual(metadata.scopes_supported, ['issues:read']);
+      assert.deepEqual(metadata.scopes_supported, ['issues:read', 'issues:write']);
     }
     for (const authorization of ['', 'Bearer old-login-jwt']) {
       const denied = await fetch(url, { method: 'POST', headers: { authorization } });
@@ -64,6 +65,20 @@ test('OAuth discovery and protected MCP calls use scoped access tokens', async (
     assert.equal(data.issues[0].reporter_email, undefined);
     assert.equal(data.issues[0].photo, 'https://res.cloudinary.com/civiq/image/upload/issue.jpg');
     assert.equal(data.issues[1].photo, null);
+
+    for (const scope of ['issues:read issues:write', 'issues:write issues:read']) {
+      grantedScope = scope;
+      const available = await client.listTools();
+      assert.deepEqual(available.tools.map((tool) => tool.name).sort(), ['list_my_issues', 'report_issue']);
+      assert.deepEqual(available.tools.find((tool) => tool.name === 'report_issue')._meta.securitySchemes,
+        [{ type: 'oauth2', scopes: ['issues:write'] }]);
+    }
+    grantedScope = 'issues:write';
+    assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), ['report_issue']);
+    grantedScope = '';
+    const noScope = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${accessToken}` } });
+    assert.equal(noScope.status, 403);
+    grantedScope = 'issues:read';
 
     issuesStatus = 401; // Token expires between HTTP validation and tool execution.
     const expired = await client.callTool({ name: 'list_my_issues', arguments: {} });

@@ -1,4 +1,3 @@
-import { config } from '../config.js';
 import { fetchMyIssues } from '../backend.js';
 import { createAuthChallenge } from '../auth.js';
 
@@ -36,7 +35,7 @@ export function registerListMyIssuesTool(server, accessToken, baseUrl, resourceU
       openWorldHint: false,
     },
     _meta: {
-      securitySchemes: [{ type: 'oauth2', scopes: config.scopes }],
+      securitySchemes: [{ type: 'oauth2', scopes: ['issues:read'] }],
     },
   }, () => listMyIssues(accessToken, baseUrl, resourceUrl));
 }

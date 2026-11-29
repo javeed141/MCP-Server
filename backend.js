@@ -6,7 +6,7 @@ export class BackendError extends Error {
   constructor(status) {
     let message = 'CIVIQ could not be reached. Please try again.';
     if (status === 401) message = 'Reconnect your CIVIQ account.';
-    if (status === 403) message = 'CIVIQ permission issues:read is required.';
+    if (status === 403) message = 'Your CIVIQ connection is missing the required permission. Reconnect your account.';
     super(message);
     this.status = status;
   }
@@ -44,11 +44,12 @@ async function requestBackend(path, accessToken, baseUrl, resourceUrl, method = 
 // Ask CIVIQ to verify the token's expiry, scope, resource, citizen and revocation.
 export async function validateAccessToken(accessToken, baseUrl, resourceUrl) {
   const result = await requestBackend('/oauth/mcp/validate', accessToken, baseUrl, resourceUrl, 'POST');
-  const expectedScope = config.scopes.join(' ');
-
-  if (result.active !== true || result.resource !== resourceUrl || result.scope !== expectedScope) {
+  if (result.active !== true || result.resource !== resourceUrl || typeof result.scope !== 'string') {
     throw new BackendError(401);
   }
+  const grantedScopes = result.scope.split(/\s+/).filter(Boolean);
+  if (!grantedScopes.some((scope) => config.scopes.includes(scope))) throw new BackendError(403);
+  return grantedScopes;
 }
 
 // Submit a new civic issue on behalf of the signed-in citizen.

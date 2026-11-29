@@ -33,8 +33,9 @@ export function createAuthenticationMiddleware(baseUrl, resourceUrl) {
 
     try {
       if (!match) throw new BackendError(401);
-      await validateAccessToken(match[1], baseUrl, resourceUrl);
+      const grantedScopes = await validateAccessToken(match[1], baseUrl, resourceUrl);
       req.civiqAccessToken = match[1];
+      req.civiqScopes = grantedScopes;
       next();
     } catch (error) {
       const status = [401, 403].includes(error.status) ? error.status : 503;

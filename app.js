@@ -7,10 +7,14 @@ import { registerListMyIssuesTool } from './tools/listMyIssues.js';
 import { registerReportIssueTool }  from './tools/reportIssue.js';
 
 // Create a fresh MCP server for this request so tokens are never shared between users.
-function createMcpServer(accessToken, baseUrl, resourceUrl) {
+function createMcpServer(accessToken, baseUrl, resourceUrl, grantedScopes) {
   const server = new McpServer({ name: config.serverName, version: config.serverVersion });
-  registerListMyIssuesTool(server, accessToken, baseUrl, resourceUrl);
-  registerReportIssueTool(server, accessToken, baseUrl, resourceUrl);
+  if (grantedScopes.includes('issues:read')) {
+    registerListMyIssuesTool(server, accessToken, baseUrl, resourceUrl);
+  }
+  if (grantedScopes.includes('issues:write')) {
+    registerReportIssueTool(server, accessToken, baseUrl, resourceUrl);
+  }
   return server;
 }
 
@@ -18,7 +22,7 @@ function createMcpServer(accessToken, baseUrl, resourceUrl) {
 function createMcpRequestHandler(baseUrl, resourceUrl) {
   // Give one authenticated request to the SDK and release its resources afterward.
   return async function handleMcpRequest(req, res) {
-    const server = createMcpServer(req.civiqAccessToken, baseUrl, resourceUrl);
+    const server = createMcpServer(req.civiqAccessToken, baseUrl, resourceUrl, req.civiqScopes);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
